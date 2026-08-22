@@ -1,0 +1,19 @@
+https://www.youtube.com/@DataTechByAnandKumar
+
+https://github.com/AnandDedha/dbt-bq-demo/blob/main/docs/jinja-cheatsheet.md
+
+
+https://datacoves.com/post/dbt-jinja-cheat-sheet             >>>>very good material
+
+
+jinja online practice:
+
+http://jinja.quantprogramming.com/
+
+https://j2live.ttl255.com/
+
+
+
+
+
+
