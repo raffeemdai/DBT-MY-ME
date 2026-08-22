@@ -1,0 +1,32 @@
+########below code is macro code
+-- macros/load_new_column_data.sql
+
+{% set column_name = args.column_name %}
+
+ALTER TABLE {{ ref('my_target_table') }}
+ADD COLUMN {{ column_name }} VARCHAR(255);  -- Adjust the data type as per your requirements
+
+-- Populate the new column with data
+UPDATE {{ ref('my_target_table') }} AS t
+SET {{ column_name }} = (
+  SELECT 
+    CASE
+      WHEN condition THEN value_for_new_column
+      ELSE default_value_for_new_column
+    END
+  FROM {{ ref('my_source_table') }} AS s
+  WHERE s.id = t.id
+);
+
+##########below code is  model code
+
+-- models/load_new_column_data_model.sql
+
+{% macro load_new_column_data(column_name) %}
+
+  {{ dbt_utils.run_sql(file="macros/load_new_column_data.sql", args={'column_name': column_name}) }}
+
+{% endmacro %}
+
+-- Execute the macro to load data into the new column
+{{ load_new_column_data(column_name='new_column') }}
