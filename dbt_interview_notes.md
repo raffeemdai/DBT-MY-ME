@@ -1,5 +1,216 @@
 # dbt Interview Notes (Snowflake focus)
 
+# dbt Performance Improvement
+
+## Theory
+
+dbt does not process data itself. It sends SQL to Snowflake, so **slow dbt usually means slow SQL or unnecessary work**.
+
+Run time depends on five things:
+
+1. **How much data** each model reads
+2. **Materialization** (view, table, incremental)
+3. **SQL quality** (joins, filters, columns)
+4. **Warehouse size and threads**
+5. **How many models** you run each time
+
+**Golden rule:** measure first, then fix the slowest models. **Read less, build less, run less.**
+
+## Step 1: Find the slow models
+
+Check the dbt logs, job history or `target/run_results.json`. Then check Snowflake:
+
+```sql
+select query_id,
+       left(query_text, 100)      as query_start,
+       warehouse_name,
+       total_elapsed_time / 1000  as seconds,
+       partitions_scanned,
+       partitions_total,
+       bytes_spilled_to_remote_storage
+from snowflake.account_usage.query_history
+where query_text ilike '%"app": "dbt"%'
+  and start_time >= dateadd(day, -7, current_timestamp)
+order by total_elapsed_time desc
+limit 20;
+```
+
+| What you see | What it means |
+|---|---|
+| Partitions scanned close to total | Poor filtering (pruning) |
+| Spilling to storage | Not enough memory for the query |
+| Output rows far more than input | Join is multiplying rows |
+| Long queue time | Too many queries on the warehouse |
+
+---
+
+## Scenario 1: Full table rebuild every night
+
+**Problem:** A large sales table is rebuilt fully each run, although only a small part changes daily.
+
+**Solution:** Make it incremental, so only recent data is processed.
+
+```sql
+{{ config(materialized='incremental', unique_key='sale_id') }}
+
+select sale_id, sale_date, amount, updated_at
+from {{ ref('stg_sales') }}
+
+{% if is_incremental() %}
+  where updated_at >= (select dateadd(day, -3, max(updated_at)) from {{ this }})
+{% endif %}
+```
+
+**How to say it in an interview:**
+> "One large model was rebuilding all history every night. I changed it to incremental with a unique key and a lookback window. Now each run processes only recent data."
+
+---
+
+## Scenario 2: Views stacked on views
+
+**Problem:** A report is slow because it reads a view, built on a view, built on another view. All the logic runs again on every query.
+
+**Solution:** Make the heavy or frequently used layer a table.
+
+```yaml
+models:
+  sales_dw:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+```
+
+**How to say it in an interview:**
+> "The dashboard was running the full chain of logic each time someone opened it. I materialized the heavy step and the mart as tables. The work now happens once per run, not once per user."
+
+---
+
+## Scenario 3: Incremental model is still slow
+
+**Problem:** Only a few new rows arrive, but the `merge` scans the whole target table.
+
+**Solution:** Limit the target scan and cluster on the date column.
+
+```sql
+{{ config(
+    materialized='incremental',
+    unique_key='sale_id',
+    cluster_by=['sale_date'],
+    incremental_predicates=["DBT_INTERNAL_DEST.sale_date >= dateadd(day, -7, current_date)"]
+) }}
+```
+
+**Caution:** a row older than 7 days will not be matched, so it can be inserted twice. Choose the window from your data.
+
+**How to say it in an interview:**
+> "The source filter was fine, but the merge was scanning the full target. I added incremental predicates and clustering, after confirming that old rows do not change."
+
+---
+
+## Scenario 4: Poor SQL
+
+**Problem:** The model selects all columns, joins first and filters later. It also repeats each order for every event.
+
+```sql
+-- Slow
+select *
+from {{ ref('stg_orders') }} o
+join {{ ref('stg_events') }} e on o.customer_id = e.customer_id
+where o.order_date >= '2026-01-01'
+```
+
+**Solution:** Select needed columns, filter early and reduce rows before joining.
+
+```sql
+-- Better
+with orders as (
+    select order_id, customer_id, amount
+    from {{ ref('stg_orders') }}
+    where order_date >= '2026-01-01'
+),
+events as (
+    select customer_id, count(*) as event_count
+    from {{ ref('stg_events') }}
+    group by customer_id
+)
+select o.order_id, o.customer_id, o.amount, e.event_count
+from orders o
+left join events e on o.customer_id = e.customer_id
+```
+
+The two queries return different results by design. The second gives one row per order.
+
+**How to say it in an interview:**
+> "The Query Profile showed a join producing far more rows than the inputs. I aggregated the events to one row per customer before joining, which fixed both speed and duplicates."
+
+---
+
+## Scenario 5: Models wait in a queue
+
+**Problem:** Each query is reasonably fast, but the whole job is long.
+
+**Solution:** Increase `threads` to run independent models together. Give a bigger warehouse only to heavy models.
+
+```bash
+dbt build --threads 8
+```
+
+```sql
+{{ config(snowflake_warehouse='TRANSFORM_L_WH') }}
+```
+
+**How to say it in an interview:**
+> "Threads control how many models run in parallel, and warehouse size controls the power for queries. I did not increase the whole warehouse for one heavy model."
+
+---
+
+## Scenario 6: Running everything every time
+
+**Problem:** A small code change or one source update rebuilds the whole project.
+
+**Solution:** Run only what is needed.
+
+```bash
+# CI: only changed models and their children
+dbt build --select state:modified+ --defer --state ./prod-artifacts
+
+# Only one source and what depends on it
+dbt build --select source:erp.sales+
+```
+
+**How to say it in an interview:**
+> "We stopped building the full project in CI. With state:modified and defer, we build only changed models and their children."
+
+---
+
+## Full Interview Answer (about 1 minute)
+
+> "For dbt performance, I first find the slowest models from run results and Snowflake query history. Then I open the Query Profile to see if the issue is scanning, spilling or a bad join.
+>
+> Based on that, I change materialization, for example to incremental for large tables. I improve the SQL by filtering early and selecting only needed columns. For large merges I use clustering or incremental predicates. Then I tune threads and warehouse size, and in CI I build only changed models.
+>
+> Finally I compare run time and credits before and after, and check that the data still matches."
+
+---
+
+## Tricky Questions
+
+**Q. Will a bigger warehouse solve it?**
+Sometimes, especially with spilling. It will not fix a wrong join or an unnecessary full rebuild, and it costs more per hour.
+
+**Q. Is incremental always faster?**
+No. For small tables, the merge and extra logic give little benefit and add complexity.
+
+**Q. Does more threads always help?**
+No. It helps only when models are independent. Too many threads can cause queueing.
+
+---
+
+## Memory Trick
+
+**M-M-S-W-S** → **M**easure, **M**aterialization, **S**QL, **W**arehouse and threads, **S**elect only what changed.
+
 Made from your two files (`DBT_by_me_.pdf`, `DBT_interview_questions.pdf`), in simple spoken English.
 A few newer features were checked against dbt and Snowflake docs. **The sample code has not been run.** Try it in a dev schema first.
 
