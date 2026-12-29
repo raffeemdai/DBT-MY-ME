@@ -1276,7 +1276,99 @@ Use this shape: **Problem → Check → Fix → Prevent.**
 **Check:** `dbt source freshness`. The job can succeed while no new data arrived.
 **Fix:** Get the ingestion fixed, then rerun from the source: `dbt build -s source:jaffle_shop+`.
 **Prevent:** Freshness step at the start of the job with alerts.
+# dbt Incremental Model: Late Arriving Records
 
+## Problem
+Some rows are **missing** from the incremental table, but the dbt job shows **success**.
+
+## Root Cause
+The model picks only rows newer than the latest row already in the table.
+
+```sql
+{% if is_incremental() %}
+  where updated_at > (select max(updated_at) from {{ this }})
+{% endif %}
+```
+
+**Example**
+
+| order_id | updated_at | Reached Snowflake |
+|---|---|---|
+| 101 | Dec 28, 10:00 | Dec 28 |
+| 102 | Dec 28, 15:00 | Dec 28 |
+| 103 | Dec 28, 12:00 | Dec 29 (late) |
+
+After Dec 28, the maximum `updated_at` is **15:00**. Order 103 has **12:00**, which is older, so it is **skipped**.
+
+## Simple Solution
+
+### Step 1: Add a lookback window and unique key
+Read the last 3 days again. `unique_key` updates existing rows and inserts missing ones, so there are no duplicates.
+
+```sql
+{{ config(materialized='incremental', unique_key='order_id') }}
+
+select order_id, amount, updated_at, _loaded_at
+from {{ ref('stg_orders') }}
+
+{% if is_incremental() %}
+  where updated_at >= (
+      select dateadd(day, -{{ var('lookback_days', 3) }}, max(updated_at))
+      from {{ this }}
+  )
+{% endif %}
+
+qualify row_number() over (partition by order_id order by updated_at desc) = 1
+```
+
+### Step 2: Backfill the old missing rows
+Run once with a bigger window.
+
+```bash
+dbt run --select fct_orders --vars '{lookback_days: 30}'
+```
+
+If you don't know how old the gap is, run a full refresh.
+
+```bash
+dbt run --full-refresh --select fct_orders
+```
+
+### Step 3: Prevent it from happening again
+Filter on **load time** (when the row reached Snowflake). A late row still has a new load time.
+
+```sql
+{% if is_incremental() %}
+  where _loaded_at > (select max(_loaded_at) from {{ this }})
+{% endif %}
+```
+
+Add a test to find orders that are in the source but not in the target.
+File: `tests/assert_orders_match_source.sql`
+
+```sql
+select s.order_id
+from {{ ref('stg_orders') }} s
+left join {{ ref('fct_orders') }} t on s.order_id = t.order_id
+where t.order_id is null
+  and s._loaded_at < dateadd(hour, -24, current_timestamp)
+```
+
+## How to Say It in an Interview
+
+> "In an incremental model, late arriving records can be missed. This happens when we filter only on rows greater than the maximum updated_at. The job succeeds, but some rows never reach the target.
+>
+> To fix it, I add a lookback window, for example 3 days, with a unique key. dbt reads recent data again and merges it, so there are no duplicates. Then I backfill the old gap with a bigger window or a full refresh.
+>
+> To prevent it, I filter on load time where it is available, and I add a test that compares the target with the source."
+
+## Follow-up Question
+
+**Q. Why not use a 90-day lookback?**
+Each run would read and merge much more data, so it becomes slow and costly. I choose the window based on how late the data really arrives.
+
+## Memory Trick
+**Look back → Merge → Check**
 ### S5. Late records are missing from the incremental table
 **Check:** The filter uses `> max(updated_at)`, so older rows arriving late are skipped.
 **Fix:** Add a lookback window with a unique key, then backfill the gap.
