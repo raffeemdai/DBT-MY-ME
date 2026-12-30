@@ -1,5 +1,72 @@
 # dbt Interview Notes (Snowflake focus)
 
+
+# dbt Variables – Passing Variables at Runtime
+
+## 1. What are dbt variables?
+
+Variables help avoid hardcoding values in SQL models and make models reusable.
+
+## 2. Define variables in dbt_project.yml
+
+​```yaml
+vars:
+  country: 'USA'
+​```
+
+## 3. Use variables in a SQL model
+
+**models/customers.sql**
+
+​```sql
+SELECT *
+FROM customers
+WHERE country = '{{ var("country") }}'
+​```
+
+## 4. Pass variables while running the model
+
+​```bash
+dbt run --select customers --vars '{"country": "UK"}'
+​```
+
+## 5. Compiled SQL
+
+​```sql
+SELECT *
+FROM customers
+WHERE country = 'UK'
+​```
+
+Runtime variables override values defined in dbt_project.yml.
+
+## 6. Pass multiple variables
+
+​```bash
+dbt run --select customers --vars '{"country": "UK", "year": 2026}'
+​```
+
+## 7. Default variable value
+
+​```sql
+SELECT *
+FROM customers
+WHERE country = '{{ var("country", "INDIA") }}'
+​```
+
+If the variable is not provided anywhere, dbt uses INDIA.
+
+## 8. Interview Answer
+
+dbt variables are used to parameterize SQL models and avoid hardcoding.
+We can define variables in dbt_project.yml or pass them at runtime
+using the --vars flag. Runtime variables override project-level values.
+
+## Memory Trick
+
+- `var()` → Access the variable.
+- `--vars` → Pass variables at runtime.
+- `dbt_project.yml` → Define default project variables.
 # dbt Performance Improvement
 
 ## Theory
