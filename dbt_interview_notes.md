@@ -4,6 +4,9 @@
 ## In dbt  default materialization is view 
 
  ## By default, all Snowflake tables created by dbt are transient.
+ By adding transient=false  in config block to specific model we can create  table as permanent table
+
+<img width="1200" height="337" alt="image" src="https://github.com/user-attachments/assets/2a9a2318-4269-4cc8-a9b9-5c906c7486a4" />
 
 
 # dbt – Circular Dependency (Chain Loop Error)
