@@ -1,5 +1,7 @@
 # dbt Interview Notes (Snowflake focus)
 
+<img width="975" height="1227" alt="image" src="https://github.com/user-attachments/assets/15f35f3c-80ba-44f8-9f2d-6334eac796ed" />
+
 
 ## In dbt  default materialization is view 
 
