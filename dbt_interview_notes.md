@@ -1,6 +1,11 @@
 # dbt Interview Notes (Snowflake focus)
 
 
+## In dbt  default materialization is view 
+
+ ## By default, all Snowflake tables created by dbt are transient.
+
+
 # dbt – Circular Dependency (Chain Loop Error)
 
 ## 1. What is a Circular Dependency?
