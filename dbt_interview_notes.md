@@ -3,6 +3,116 @@
 <img width="975" height="1227" alt="image" src="https://github.com/user-attachments/assets/15f35f3c-80ba-44f8-9f2d-6334eac796ed" />
 
 
+# dbt – on_schema_change in Incremental Models
+
+## 1. What is on_schema_change?
+
+It is a dbt configuration that controls how an incremental model handles
+column additions, deletions and data type changes in the target table.
+
+## 2. Available options
+
+| Option | Behavior |
+|---|---|
+| `ignore` | Default. Does not synchronize schema changes. |
+| `fail` | Stops the run when schemas differ. |
+| `append_new_columns` | Adds new columns but does not remove old ones. |
+| `sync_all_columns` | Adds, removes and updates column data types. |
+
+## 3. Simple examples
+
+### Example 1: ignore
+
+Existing Snowflake table: `ID, NAME`
+
+Updated dbt model: `ID, NAME, SALARY`
+
+Result: SALARY is not added to the target table.
+
+### Example 2: append_new_columns
+
+    {{ config(
+        materialized='incremental',
+        on_schema_change='append_new_columns'
+    ) }}
+
+Result: SALARY is added to the target table.
+If a column is removed from the model, it remains in the target.
+
+### Example 3: sync_all_columns
+
+    {{ config(
+        materialized='incremental',
+        on_schema_change='sync_all_columns'
+    ) }}
+
+Result: New columns are added, missing columns are removed,
+and data type changes are synchronized.
+
+### Example 4: fail
+
+    {{ config(
+        materialized='incremental',
+        on_schema_change='fail'
+    ) }}
+
+Result: The dbt run fails if the schemas differ.
+
+## 4. Production recommendations – Snowflake + dbt
+
+| Scenario | Suggested option |
+|---|---|
+| Unexpected schema change | `fail` |
+| Approved column addition | `append_new_columns` |
+| Approved column deletion | `sync_all_columns` |
+| Data type change | `sync_all_columns` after testing |
+
+Preferred production configuration:
+
+    {{ config(
+        materialized='incremental',
+        unique_key='id',
+        on_schema_change='fail'
+    ) }}
+
+## 5. Important production points
+
+- None of these options automatically backfill historical records.
+- Newly added columns may contain NULL for existing records.
+- Check downstream dependencies before deleting columns.
+- Test schema changes in lower environments before production.
+- Use a targeted backfill or full refresh when required.
+
+### Full-refresh command
+
+    dbt run --full-refresh --select my_model+
+
+The `+` includes downstream models.
+Evaluate execution cost and impact before running in production.
+
+## 6. Interview answer
+
+`on_schema_change` is a dbt incremental model configuration used to
+handle schema changes in the target table.
+
+It supports four options: ignore, fail, append_new_columns,
+and sync_all_columns.
+
+In production, I prefer fail to catch unexpected schema changes.
+For approved column additions, I use append_new_columns.
+For controlled deletions or data type changes, I use sync_all_columns
+after impact analysis and testing.
+
+Since these options do not backfill historical records, I perform
+a targeted backfill or full refresh when required.
+
+## 7. Memory trick
+
+- Ignore → Do not synchronize.
+- Fail → Stop execution.
+- Append → Add new columns only.
+- Sync → Add, remove and modify columns.
+
 ## In dbt  default materialization is view 
 
  ## By default, all Snowflake tables created by dbt are transient.
