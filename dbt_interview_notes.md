@@ -8,6 +8,10 @@
 
 <img width="1200" height="337" alt="image" src="https://github.com/user-attachments/assets/2a9a2318-4269-4cc8-a9b9-5c906c7486a4" />
 
+<img width="1200" height="545" alt="image" src="https://github.com/user-attachments/assets/e83deb93-3321-4668-8d5b-dfa6f50fd6c0" />
+
+<img width="1200" height="525" alt="image" src="https://github.com/user-attachments/assets/7074250b-8ef7-45f1-b5d8-891e78368283" />
+
 
 # dbt – Circular Dependency (Chain Loop Error)
 
