@@ -1,6 +1,94 @@
 # dbt Interview Notes (Snowflake focus)
 
 
+# dbt – Circular Dependency (Chain Loop Error)
+
+## 1. What is a Circular Dependency?
+
+When Model A refers to Model B and Model B refers to Model A, dbt throws a circular dependency error.
+
+### Model A
+
+    SELECT * FROM {{ ref('model_b') }}
+
+### Model B
+
+    SELECT * FROM {{ ref('model_a') }}
+
+### Dependency Flow
+
+    Model A → Model B → Model A (Loop)
+
+dbt cannot decide which model should execute first.
+
+## 2. Solution – Using source() Instead of ref()
+
+If Model B's table already exists in Snowflake, we can access it using source() to break the circular dependency.
+
+### Step 1: Define source in sources.yml
+
+    version: 2
+
+    sources:
+      - name: raw_data
+        database: MY_DB
+        schema: PUBLIC
+        tables:
+          - name: model_b
+
+### Step 2: Model A
+
+    SELECT *
+    FROM {{ source('raw_data', 'model_b') }}
+
+### Step 3: Model B
+
+    SELECT *
+    FROM {{ ref('model_a') }}
+
+## 3. Updated Dependency Flow
+
+    Existing Table (Model B)
+             ↓
+          Model A
+             ↓
+          Model B
+
+Now dbt can execute the models without a circular dependency.
+
+## 4. Difference Between ref() and source()
+
+| ref() | source() |
+|-------|----------|
+| References a dbt model | References a declared source table |
+| Creates model dependency | Does not create dependency on the dbt model |
+| Controls execution order | Reads existing database data |
+
+## 5. Important Point
+
+- The source table must already exist.
+- dbt will not automatically execute Model B before Model A.
+- Model A reads the existing data of Model B.
+- Prefer redesigning the dependency when possible.
+
+## 6. Interview Answer
+
+"When two dbt models reference each other using ref(), dbt throws
+a circular dependency error because it cannot determine the
+execution order.
+
+We can break this loop by using source() instead of ref() to
+access an existing Snowflake table directly.
+
+However, we must ensure that the source table already exists
+and contains the required data."
+
+## 7. Memory Trick
+
+- ref() → Model dependency.
+- source() → Existing database table.
+- Circular dependency → Break the loop.
+
 # dbt Variables – Passing Variables at Runtime
 
 ## 1. What are dbt variables?
